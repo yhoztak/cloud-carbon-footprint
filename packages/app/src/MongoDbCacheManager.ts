@@ -35,8 +35,7 @@ export default class MongoDbCacheManager extends CacheManager {
 
     if (mongoCredentials && mongoURI) {
       MongoDbCacheManager.mongoClient = new MongoClient(mongoURI, {
-        sslKey: mongoCredentials,
-        sslCert: mongoCredentials,
+        tlsCertificateKeyFile: mongoCredentials,
         serverApi: ServerApiVersion.v1,
       })
     } else if (mongoURI) {
@@ -73,26 +72,20 @@ export default class MongoDbCacheManager extends CacheManager {
     const filters = this.createAggregationFilters(request, startDate, endDate)
     const aggregationStages = this.createAggregationStages(request, filters)
 
-    return new Promise(function (resolve, reject) {
-      db.listCollections({ name: collectionName }).next(
-        async (err: Error, collectionInfo: any) => {
-          if (err) reject(err)
-          if (collectionInfo) {
-            const estimates = db.collection(collectionName)
+    const collectionInfo = await db
+      .listCollections({ name: collectionName })
+      .next()
 
-            resolve(
-              estimates
-                .aggregate(aggregationStages, { allowDiskUse: true })
-                .toArray() as EstimationResult[],
-            )
-          } else {
-            // The collection does not exist - so we can create it
-            db.createCollection(collectionName)
-            resolve([])
-          }
-        },
-      )
-    })
+    if (!collectionInfo) {
+      // The collection does not exist - so we can create it
+      await db.createCollection(collectionName)
+      return []
+    }
+
+    return db
+      .collection(collectionName)
+      .aggregate(aggregationStages, { allowDiskUse: true })
+      .toArray()
   }
 
   async getEstimates(
@@ -164,61 +157,48 @@ export default class MongoDbCacheManager extends CacheManager {
       const collectionName = `estimates-by-${grouping}`
       const database = MongoDbCacheManager.mongoClient.db(this.mongoDbName)
 
-      const aggResult: any = await new Promise((resolve, reject) => {
-        database
-          .listCollections({ name: collectionName })
-          .next(async (err: Error, collectionInfo: any) => {
-            if (err) reject(err)
+      let aggResult: any = [{ dates: [] }]
+      const collectionInfo = await database
+        .listCollections({ name: collectionName })
+        .next()
+      const estimates = database.collection(collectionName)
 
-            if (!collectionInfo) {
-              resolve([{ dates: [] }])
-            }
+      if (collectionInfo && (await estimates.countDocuments()) > 0) {
+        let addToSet: unknown = {
+          $dateToString: {
+            date: '$timestamp',
+            format: '%Y-%m-%d',
+          },
+        }
 
-            const estimates = database.collection(collectionName)
-            await estimates.countDocuments((err, count) => {
-              if (!err && count === 0) {
-                resolve([{ dates: [] }])
-              }
-            })
-
-            let addToSet: unknown = {
-              $dateToString: {
-                date: '$timestamp',
-                format: '%Y-%m-%d',
+        if (request.cloudProviderToSeed) {
+          addToSet = {
+            $cond: {
+              if: {
+                $eq: ['$cloudProvider', request.cloudProviderToSeed],
               },
-            }
+              then: '$timestamp',
+              else: '$$REMOVE',
+            },
+          }
+        }
 
-            if (request.cloudProviderToSeed) {
-              addToSet = {
-                $cond: {
-                  if: {
-                    $eq: ['$cloudProvider', request.cloudProviderToSeed],
+        aggResult = await estimates
+          .aggregate(
+            [
+              {
+                $group: {
+                  _id: null,
+                  dates: {
+                    $addToSet: addToSet,
                   },
-                  then: '$timestamp',
-                  else: '$$REMOVE',
                 },
-              }
-            }
-
-            resolve(
-              await estimates
-                .aggregate(
-                  [
-                    {
-                      $group: {
-                        _id: null,
-                        dates: {
-                          $addToSet: addToSet,
-                        },
-                      },
-                    },
-                  ],
-                  { allowDiskUse: true },
-                )
-                .toArray(),
-            )
-          })
-      })
+              },
+            ],
+            { allowDiskUse: true },
+          )
+          .toArray()
+      }
 
       const cachedDates = aggResult[0].dates
       const missingDates = requestedDates.filter((a) => {

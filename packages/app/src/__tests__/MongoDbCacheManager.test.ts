@@ -84,8 +84,7 @@ describe('MongoDbCacheManager', () => {
 
     expect(mongo.MongoClient).toHaveBeenCalledWith('test-mongo-uri', {
       serverApi: undefined,
-      sslCert: 'test-mongo-credentials',
-      sslKey: 'test-mongo-credentials',
+      tlsCertificateKeyFile: 'test-mongo-credentials',
     })
 
     expect(Logger.prototype.info).toHaveBeenCalledWith(
@@ -216,9 +215,7 @@ describe('MongoDbCacheManager', () => {
       mockClient = {
         db: jest.fn().mockImplementation(() => ({
           listCollections: jest.fn().mockImplementation(() => ({
-            next: jest.fn().mockImplementation((callback) => {
-              callback(undefined, { name: 'test-collection' })
-            }),
+            next: jest.fn().mockResolvedValue({ name: 'test-collection' }),
           })),
           collection: jest.fn().mockImplementation(() => ({
             aggregate: mockAggregation.mockImplementation(() => ({
@@ -268,9 +265,7 @@ describe('MongoDbCacheManager', () => {
             createCollection: jest.fn(),
             listCollections: jest.fn().mockImplementation(() => {
               return {
-                next: jest.fn().mockImplementation((callback) => {
-                  callback()
-                }),
+                next: jest.fn().mockResolvedValue(null),
               }
             }),
             collection: jest.fn().mockImplementation(),
@@ -531,12 +526,10 @@ describe('MongoDbCacheManager', () => {
       mockClient = {
         db: jest.fn().mockImplementation(() => ({
           listCollections: jest.fn().mockImplementation(() => ({
-            next: jest.fn().mockImplementation((callback) => {
-              callback(undefined, { name: 'test-collection' })
-            }),
+            next: jest.fn().mockResolvedValue({ name: 'test-collection' }),
           })),
           collection: jest.fn().mockImplementation(() => ({
-            countDocuments: jest.fn().mockResolvedValue([{ dates: [] }]),
+            countDocuments: jest.fn().mockResolvedValue(1),
             aggregate: mockAggregation.mockImplementation(() => ({
               toArray: jest.fn().mockResolvedValue([{ dates: ['2022-01-01'] }]),
             })),
